@@ -12,9 +12,6 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-# Module-level flag to track EE initialization status
-_ee_initialized = False
-
 
 class HealthCheckView(APIView):
     """
@@ -39,15 +36,13 @@ class ReadinessCheckView(APIView):
     
     def get(self, request):
         """
-        Check if the service is ready to accept requests
-        Verifies: database, ML models, Earth Engine
+        Check if the service is ready to accept requests.
+        Verifies: database, ML models, and MODIS/Open-Meteo satellite config.
         """
-        global _ee_initialized
-
         checks = {
             "database": False,
             "ml_models": False,
-            "earth_engine": False,
+            "satellite_provider": "modis_open_meteo",
         }
         
         all_ready = True
@@ -77,20 +72,6 @@ class ReadinessCheckView(APIView):
         if not checks["ml_models"]:
             logger.warning("ML models not found")
             all_ready = False
-        
-        # Check Earth Engine (cache initialization to avoid repeated slow calls)
-        if _ee_initialized:
-            checks["earth_engine"] = True
-        else:
-            try:
-                import ee
-                ee.Initialize()
-                _ee_initialized = True
-                checks["earth_engine"] = True
-            except Exception as e:
-                logger.warning("Earth Engine check failed: %s", e)
-                checks["earth_engine"] = False
-                all_ready = False
         
         response_status = status.HTTP_200_OK if all_ready else status.HTTP_503_SERVICE_UNAVAILABLE
         

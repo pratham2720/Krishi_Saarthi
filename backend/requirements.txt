@@ -20,11 +20,7 @@ django-celery-results==2.5.1
 gunicorn==21.2.0
 whitenoise==6.8.2
 
-# Google Cloud & Earth Engine
-earthengine-api==1.6.6
-google-api-python-client==2.182.0
-google-auth==2.40.3
-google-cloud-storage==3.4.0
+# Gemini AI
 google-generativeai==0.8.3
 
 # Geospatial
