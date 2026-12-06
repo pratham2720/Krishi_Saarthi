@@ -10,11 +10,7 @@ from ..models import FieldData, Pest
 from ..serializers import FieldDataResponseSerializer, PestSerializer
 from ..utils import fetchEEData, calculate_area_in_hectares
 
-# Updated import to new package name
-from ml_engine import (
-    get_health_score, predict_risk_from_values, calculate_carbon_metrics,
-    predict_health, detect_awd_from_ndwi
-)
+# ML inference helpers are imported lazily inside each view so Django boots fast and stays lean in memory.
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +171,7 @@ class PestReport(APIView):
                 }, status=status.HTTP_400_BAD_REQUEST)
             
             # Run CNN prediction
+            from ml_engine import predict_health
             result = predict_health(uploaded.image.path)
             
             # Add upload metadata
@@ -205,6 +202,7 @@ class AWDreport(APIView):
         ndwi_data = data.get("ndwi_time_series", [])
 
         # awd.py
+        from ml_engine import detect_awd_from_ndwi
         report = detect_awd_from_ndwi(ndwi_series=ndwi_data)
         return Response(report)
     
@@ -250,6 +248,7 @@ class CarbonCredit(APIView):
             ee_warning = "Satellite data unavailable; carbon metrics are estimated."
 
         # 3. Calculate Credits using robust model
+        from ml_engine import calculate_carbon_metrics
         result = calculate_carbon_metrics(area_hectare=area, ndwi_series=ndwi_series, ndwi_dates=ndwi_dates)
         if ee_warning:
             result['warnings'] = [ee_warning]
@@ -267,6 +266,7 @@ class PestPrediction(APIView):
         if 'error' in data:
              return Response(data, status=status.HTTP_503_SERVICE_UNAVAILABLE)
              
+        from ml_engine import predict_risk_from_values
         result = predict_risk_from_values(data)
         return Response(result)
     
@@ -303,6 +303,7 @@ class HealthScore(APIView):
                     ndvi_latest = latest_entry['NDVI']
 
             # Calculate health score
+            from ml_engine import get_health_score
             result = get_health_score(
                 image_path=image_path, 
                 ndvi_latest=ndvi_latest,

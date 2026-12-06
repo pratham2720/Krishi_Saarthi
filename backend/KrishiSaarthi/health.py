@@ -20,7 +20,9 @@ class HealthCheckView(APIView):
     """
     Basic health check endpoint for load balancers and monitoring
     """
+    authentication_classes = []
     permission_classes = []  # Public endpoint
+    throttle_classes = []  # Never throttle load-balancer health probes
     
     def get(self, request):
         """Check if the service is alive"""
@@ -31,7 +33,9 @@ class ReadinessCheckView(APIView):
     """
     Readiness check - verifies all dependencies are available
     """
+    authentication_classes = []
     permission_classes = []  # Public endpoint
+    throttle_classes = []  # Never throttle readiness probes
     
     def get(self, request):
         """

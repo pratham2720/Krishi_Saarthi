@@ -9,14 +9,20 @@ class FieldConfig(AppConfig):
 
     def ready(self):
         try:
+            project_id = os.environ.get('GEE_PROJECT')
+            creds_file = os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')
+            ee_creds_path = os.path.expanduser('~/.config/earthengine/credentials')
+            if not project_id and not creds_file and not os.path.exists(ee_creds_path):
+                logger.info("Earth Engine credentials not configured; skipping startup init (using MODIS/Open-Meteo).")
+                return
+
             import ee
             # Attempt to initialize Earth Engine
             # This requires GOOGLE_APPLICATION_CREDENTIALS or gcloud auth
             try:
-                project_id = os.environ.get('GEE_PROJECT')
                 if not project_id:
-                     logger.warning("GEE_PROJECT not set in .env, defaulting to 'nabard-field-data'")
-                     project_id = "nabard-field-data"
+                    logger.warning("GEE_PROJECT not set in .env, defaulting to 'nabard-field-data'")
+                    project_id = "nabard-field-data"
                 
                 logger.info("Attempting to initialize Earth Engine with project: %s", project_id)
                 ee.Initialize(project=project_id)
