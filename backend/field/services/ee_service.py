@@ -64,37 +64,44 @@ def _resolve_field(user, field_id, field_instance):
 
 def _fetch_modis_band(lat: float, lon: float,
                       start_modis: str, end_modis: str, band: str) -> Dict[str, float]:
-    """Fetch a single MODIS MOD13Q1 band time series from ORNL DAAC."""
-    try:
-        resp = requests.get(
-            f"{MODIS_REST_BASE}/MOD13Q1/subset",
-            params={
-                "latitude": lat,
-                "longitude": lon,
-                "startDate": start_modis,
-                "endDate": end_modis,
-                "kmAboveBelow": 0,
-                "kmLeftRight": 0,
-                "band": band,
-            },
-            headers={"Accept": "application/json"},
-            timeout=15,
-        )
-        if not resp.ok:
-            return {}
-        out: Dict[str, float] = {}
-        for item in resp.json().get("subset", []):
-            cal_date = item.get("calendar_date")
-            raw_vals = item.get("data") or []
-            if cal_date and raw_vals:
-                val = raw_vals[0]
-                # MODIS MOD13Q1 scale factor is 0.0001; fill values are <= -3000 or > 10000
-                if isinstance(val, (int, float)) and -3000 < val <= 10000:
-                    out[cal_date] = val * 0.0001
-        return out
-    except Exception as exc:
-        logger.debug("MODIS band %s fetch failed: %s", band, exc)
-        return {}
+    """Fetch a single MODIS MOD13Q1 band time series from ORNL DAAC (with retry)."""
+    for attempt in range(2):
+        try:
+            resp = requests.get(
+                f"{MODIS_REST_BASE}/MOD13Q1/subset",
+                params={
+                    "latitude": lat,
+                    "longitude": lon,
+                    "startDate": start_modis,
+                    "endDate": end_modis,
+                    "kmAboveBelow": 0,
+                    "kmLeftRight": 0,
+                    "band": band,
+                },
+                headers={"Accept": "application/json"},
+                timeout=15,
+            )
+            if not resp.ok:
+                if attempt == 0 and resp.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(0.5)
+                    continue
+                return {}
+            out: Dict[str, float] = {}
+            for item in resp.json().get("subset", []):
+                cal_date = item.get("calendar_date")
+                raw_vals = item.get("data") or []
+                if cal_date and raw_vals:
+                    val = raw_vals[0]
+                    # MODIS MOD13Q1 scale factor is 0.0001; fill values are <= -3000 or > 10000
+                    if isinstance(val, (int, float)) and -3000 < val <= 10000:
+                        out[cal_date] = val * 0.0001
+            if out or attempt == 1:
+                return out
+        except Exception as exc:
+            logger.debug("MODIS band %s fetch attempt %d failed: %s", band, attempt + 1, exc)
+            if attempt == 0:
+                time.sleep(0.5)
+    return {}
 
 
 def _fetch_open_satellite_and_climate(field_data: FieldData, start_date: str, end_date: str) -> Dict:
@@ -141,7 +148,7 @@ def _fetch_open_satellite_and_climate(field_data: FieldData, start_date: str, en
                     "250m_16_days_red_reflectance",
                     "250m_16_days_MIR_reflectance",
                 ]
-                with ThreadPoolExecutor(max_workers=5) as pool:
+                with ThreadPoolExecutor(max_workers=2) as pool:
                     futures = {
                         b: pool.submit(_fetch_modis_band, lat, lon, start_modis, end_modis, b)
                         for b in bands
@@ -153,6 +160,13 @@ def _fetch_open_satellite_and_climate(field_data: FieldData, start_date: str, en
                 nir_map = band_maps["250m_16_days_NIR_reflectance"]
                 red_map = band_maps["250m_16_days_red_reflectance"]
                 mir_map = band_maps["250m_16_days_MIR_reflectance"]
+
+                # Derive NDVI from NIR & Red reflectance if direct NDVI band dropped out
+                if not ndvi_map and nir_map and red_map:
+                    for d in sorted(set(nir_map.keys()) & set(red_map.keys())):
+                        denom = nir_map[d] + red_map[d]
+                        if denom != 0:
+                            ndvi_map[d] = max(-1.0, min(1.0, (nir_map[d] - red_map[d]) / denom))
 
                 for d in sorted(ndvi_map.keys()):
                     ndvi_val = round(ndvi_map[d], 4)
@@ -233,7 +247,8 @@ def _fetch_open_satellite_and_climate(field_data: FieldData, start_date: str, en
         "ndwi_time_series": ndwi_ts,
     }
     if any(v is not None for k, v in result.items() if k not in ("ndvi_time_series", "ndwi_time_series")) or ndvi_ts:
-        cache.set(cache_key, result, 3600)
+        ttl = 3600 if ndvi_ts else 180
+        cache.set(cache_key, result, ttl)
         return result
 
     return {

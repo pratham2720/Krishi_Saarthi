@@ -82,8 +82,11 @@ class PestReport(APIView):
         from PIL import Image
         
         try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel(os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash'))
+            genai.configure(api_key=api_key, transport='rest')
+            model_name = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite').strip() or 'gemini-3.5-flash-lite'
+            if model_name == 'gemini-3.5-flash':
+                model_name = 'gemini-3.5-flash-lite'
+            model = genai.GenerativeModel(model_name)
             
             # Load image
             img = Image.open(image_path)
@@ -98,7 +101,7 @@ class PestReport(APIView):
             - is_plant = false for: screenshots, UI elements, text, animals, buildings, random objects, human faces
             - Be strict - if unsure, say false"""
             
-            response = model.generate_content([prompt, img])
+            response = model.generate_content([prompt, img], request_options={"timeout": 12})
             
             # Parse response
             import json

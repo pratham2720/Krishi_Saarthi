@@ -5,8 +5,10 @@ Uses a pre-trained 38-class PlantVillage MobileNetV2 model
 (neghani/plantvillage-mobilenetv2) stored locally under ml_models/plantvillage_cnn,
 with optional fallback to legacy binary crop_health_model.pth.
 """
+import json
 import logging
 import os
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 import torch
@@ -21,6 +23,14 @@ _MODELS_DIR = os.path.join(os.path.dirname(_MODULE_DIR), "ml_models")
 _HF_MODEL_DIR = os.path.join(_MODELS_DIR, "plantvillage_cnn")
 _DEFAULT_MODEL_PATH = os.path.join(_MODELS_DIR, "crop_health_model.pth")
 
+# PlantVillage MobileNetV2 preprocessing (matches preprocessor_config.json)
+_hf_transform = transforms.Compose([
+    transforms.Resize(256, interpolation=transforms.InterpolationMode.BILINEAR),
+    transforms.CenterCrop(224),
+    transforms.ToTensor(),
+    transforms.Normalize([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
+])
+
 # Legacy binary preprocessing pipeline
 transform = transforms.Compose([
     transforms.Resize((224, 224)),
@@ -31,9 +41,69 @@ transform = transforms.Compose([
 
 _model: Optional[Any] = None
 _processor: Optional[Any] = None
-_model_kind: Optional[str] = None  # "hf_multiclass" | "legacy_binary" | None
+_model_kind: Optional[str] = None  # "hf_multiclass" | "tv_multiclass" | "legacy_binary" | None
 _model_loaded: bool = False
+_id2label: Dict[int, str] = {}
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+class _TorchvisionProcessor:
+    """Drop-in preprocessor matching HuggingFace MobileNetV2ImageProcessor."""
+
+    def __call__(self, images, return_tensors: str = "pt"):
+        if not isinstance(images, list):
+            images = [images]
+        return {"pixel_values": torch.stack([_hf_transform(im) for im in images])}
+
+
+def _load_tv_from_safetensors(model_dir: str, device: str) -> Tuple[Any, Dict[int, str]]:
+    """Load PlantVillage MobileNetV2 safetensors directly into torchvision without transformers."""
+    from safetensors.torch import load_file
+
+    with open(os.path.join(model_dir, "config.json"), "r", encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    id2label = {int(k): v for k, v in cfg.get("id2label", {}).items()}
+    num_classes = len(id2label) or 38
+
+    sd = load_file(os.path.join(model_dir, "model.safetensors"))
+    mapped: Dict[str, torch.Tensor] = {}
+    for k, v in sd.items():
+        if k.startswith("classifier."):
+            mapped[k.replace("classifier.", "classifier.1.")] = v
+        elif k.startswith("mobilenet_v2.conv_stem.first_conv."):
+            sub = k.split("first_conv.", 1)[1].replace("convolution.", "0.").replace("normalization.", "1.")
+            mapped[f"features.0.{sub}"] = v
+        elif k.startswith("mobilenet_v2.conv_stem.conv_3x3."):
+            sub = k.split("conv_3x3.", 1)[1].replace("convolution.", "0.").replace("normalization.", "1.")
+            mapped[f"features.1.conv.0.{sub}"] = v
+        elif k.startswith("mobilenet_v2.conv_stem.reduce_1x1."):
+            sub = k.split("reduce_1x1.", 1)[1].replace("convolution.", "1.").replace("normalization.", "2.")
+            mapped[f"features.1.conv.{sub}"] = v
+        elif k.startswith("mobilenet_v2.conv_1x1."):
+            sub = k.split("conv_1x1.", 1)[1].replace("convolution.", "0.").replace("normalization.", "1.")
+            mapped[f"features.18.{sub}"] = v
+        elif k.startswith("mobilenet_v2.layer."):
+            rest = k[len("mobilenet_v2.layer."):]
+            idx_s, rem = rest.split(".", 1)
+            feat_idx = int(idx_s) + 2
+            if rem.startswith("expand_1x1."):
+                sub = rem.split("expand_1x1.", 1)[1].replace("convolution.", "0.").replace("normalization.", "1.")
+                mapped[f"features.{feat_idx}.conv.0.{sub}"] = v
+            elif rem.startswith("conv_3x3."):
+                sub = rem.split("conv_3x3.", 1)[1].replace("convolution.", "0.").replace("normalization.", "1.")
+                mapped[f"features.{feat_idx}.conv.1.{sub}"] = v
+            elif rem.startswith("reduce_1x1."):
+                sub = rem.split("reduce_1x1.", 1)[1].replace("convolution.", "2.").replace("normalization.", "3.")
+                mapped[f"features.{feat_idx}.conv.{sub}"] = v
+
+    tv_model = models.mobilenet_v2(weights=None, num_classes=num_classes)
+    for mod in tv_model.modules():
+        if isinstance(mod, nn.BatchNorm2d):
+            mod.eps = 0.001
+    tv_model.load_state_dict(mapped, strict=True)
+    tv_model.eval()
+    tv_model.to(device)
+    return tv_model, id2label
 
 
 def _format_disease_label(raw_label: str) -> str:
@@ -65,19 +135,42 @@ def load_model(model_path: str = _DEFAULT_MODEL_PATH, device: str = DEVICE) -> T
     Load the PlantVillage 38-class MobileNetV2 model (or legacy binary .pth).
     Returns (model, processor, model_kind).
     """
+    global _id2label
+
+    # Ensure HuggingFace caches point to a writable temp folder and stay offline
+    os.environ.setdefault("HF_HOME", os.path.join(tempfile.gettempdir(), "hf_cache"))
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
     # 1. Prefer local Hugging Face 38-class PlantVillage MobileNetV2
     if os.path.isdir(_HF_MODEL_DIR) and os.path.exists(os.path.join(_HF_MODEL_DIR, "config.json")):
         try:
             from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-            processor = AutoImageProcessor.from_pretrained(_HF_MODEL_DIR, local_files_only=True)
-            model = AutoModelForImageClassification.from_pretrained(_HF_MODEL_DIR, local_files_only=True)
+            model = AutoModelForImageClassification.from_pretrained(
+                _HF_MODEL_DIR, local_files_only=True, low_cpu_mem_usage=False
+            )
             model.eval()
             model.to(device)
+            _id2label = {int(k): v for k, v in model.config.id2label.items()}
+            try:
+                processor = AutoImageProcessor.from_pretrained(
+                    _HF_MODEL_DIR, local_files_only=True, use_fast=False
+                )
+            except Exception as proc_exc:
+                logger.warning("AutoImageProcessor fallback to torchvision (%s)", proc_exc)
+                processor = _TorchvisionProcessor()
             logger.info("PlantVillage 38-class MobileNetV2 loaded from %s", _HF_MODEL_DIR)
             return model, processor, "hf_multiclass"
         except Exception as exc:
-            logger.error("Failed to load HF PlantVillage model from %s: %s", _HF_MODEL_DIR, exc)
+            logger.error("Failed to load HF PlantVillage model from %s (%s); trying torchvision safetensors loader", _HF_MODEL_DIR, exc, exc_info=True)
+            try:
+                tv_model, id2label = _load_tv_from_safetensors(_HF_MODEL_DIR, device)
+                _id2label = id2label
+                logger.info("PlantVillage 38-class MobileNetV2 loaded via torchvision+safetensors from %s", _HF_MODEL_DIR)
+                return tv_model, _TorchvisionProcessor(), "tv_multiclass"
+            except Exception as tv_exc:
+                logger.error("Torchvision safetensors fallback also failed: %s", tv_exc, exc_info=True)
 
     # 2. Fallback to legacy binary state_dict .pth
     if os.path.exists(model_path):
@@ -99,9 +192,9 @@ def get_model() -> Optional[Any]:
     """Get the loaded model instance (lazy loading pattern)."""
     global _model, _processor, _model_kind, _model_loaded
 
-    if not _model_loaded:
+    if not _model_loaded or _model is None:
         _model, _processor, _model_kind = load_model(_DEFAULT_MODEL_PATH, DEVICE)
-        _model_loaded = True
+        _model_loaded = _model is not None
 
     return _model
 
@@ -164,13 +257,14 @@ def predict_health(img_path: str, device: str = DEVICE) -> Dict[str, Any]:
     try:
         img = Image.open(img_path).convert("RGB")
 
-        if _model_kind == "hf_multiclass" and _processor is not None:
+        if _model_kind in ("hf_multiclass", "tv_multiclass") and _processor is not None:
             inputs = _processor(images=img, return_tensors="pt")
             pixel_values = inputs["pixel_values"].to(device)
             with torch.no_grad():
-                outputs = model(pixel_values=pixel_values)
-            id2label = {int(k): v for k, v in model.config.id2label.items()}
-            return _format_hf_logits(outputs.logits[0], id2label, device)
+                outputs = model(pixel_values) if _model_kind == "tv_multiclass" else model(pixel_values=pixel_values)
+            logits = outputs if _model_kind == "tv_multiclass" else outputs.logits
+            id2label = _id2label or {int(k): v for k, v in model.config.id2label.items()}
+            return _format_hf_logits(logits[0], id2label, device)
 
         # Legacy binary model path
         img_tensor = transform(img).unsqueeze(0).to(device)
@@ -236,14 +330,15 @@ def predict_health_batch(img_paths: List[str], device: str = DEVICE) -> List[Dic
 
     if images:
         try:
-            if _model_kind == "hf_multiclass" and _processor is not None:
+            if _model_kind in ("hf_multiclass", "tv_multiclass") and _processor is not None:
                 inputs = _processor(images=images, return_tensors="pt")
                 pixel_values = inputs["pixel_values"].to(device)
                 with torch.no_grad():
-                    outputs = model(pixel_values=pixel_values)
-                id2label = {int(k): v for k, v in model.config.id2label.items()}
+                    outputs = model(pixel_values) if _model_kind == "tv_multiclass" else model(pixel_values=pixel_values)
+                logits = outputs if _model_kind == "tv_multiclass" else outputs.logits
+                id2label = _id2label or {int(k): v for k, v in model.config.id2label.items()}
                 for i, idx in enumerate(valid_indices):
-                    results[idx] = _format_hf_logits(outputs.logits[i], id2label, device)
+                    results[idx] = _format_hf_logits(logits[i], id2label, device)
             else:
                 tensors = [transform(im) for im in images]
                 batch = torch.stack(tensors).to(device)

@@ -132,46 +132,50 @@ export function EEData() {
             {data.details && <p className="text-xs mt-1 opacity-80">{data.details}</p>}
           </div>
         ) : data ? (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-            {/* Stats */}
-            <div className="md:col-span-5 space-y-2.5 text-sm text-foreground font-medium">
+          <div className="flex flex-col gap-5">
+            {/* Compact Stats Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm text-foreground">
               {data.NDVI !== null && (
-                <div className="flex items-center gap-2 whitespace-nowrap">
-                  <ActivityLogIcon className="shrink-0" /> <span className="font-bold">NDVI:</span>{" "}
-                  {data.NDVI.toFixed(3)}
+                <div className="flex items-center gap-2 rounded-lg bg-muted/40 border border-border/60 px-3 py-2 min-w-0">
+                  <ActivityLogIcon className="shrink-0 text-primary" />
+                  <span className="truncate"><span className="font-semibold">NDVI:</span> {data.NDVI.toFixed(3)}</span>
                 </div>
               )}
               {data.EVI !== null && (
-                <div className="flex items-center gap-2 whitespace-nowrap">
-                  <BarChartIcon className="shrink-0" /> <span className="font-bold">EVI:</span>{" "}
-                  {data.EVI.toFixed(3)}
+                <div className="flex items-center gap-2 rounded-lg bg-muted/40 border border-border/60 px-3 py-2 min-w-0">
+                  <BarChartIcon className="shrink-0 text-primary" />
+                  <span className="truncate"><span className="font-semibold">EVI:</span> {data.EVI.toFixed(3)}</span>
                 </div>
               )}
               {data.rainfall_mm !== null && (
-                <div className="flex items-center gap-2 whitespace-nowrap">
-                  <MixerHorizontalIcon className="shrink-0" />{" "}
-                  <span className="font-bold">Rainfall:</span>{" "}
-                  {data.rainfall_mm.toFixed(2)} mm
+                <div className="flex items-center gap-2 rounded-lg bg-muted/40 border border-border/60 px-3 py-2 min-w-0">
+                  <MixerHorizontalIcon className="shrink-0 text-blue-500" />
+                  <span className="truncate"><span className="font-semibold">Rain:</span> {data.rainfall_mm.toFixed(2)} mm</span>
                 </div>
               )}
               {data.temperature_K !== null && (
-                <div className="flex items-center gap-2 whitespace-nowrap">
-                  <SunIcon className="shrink-0" /> <span className="font-bold">Temperature:</span>{" "}
-                  {(data.temperature_K - 273.15).toFixed(1)} °C
+                <div className="flex items-center gap-2 rounded-lg bg-muted/40 border border-border/60 px-3 py-2 min-w-0">
+                  <SunIcon className="shrink-0 text-amber-500" />
+                  <span className="truncate"><span className="font-semibold">Temp:</span> {(data.temperature_K - 273.15).toFixed(1)} °C</span>
                 </div>
               )}
               {data.soil_moisture !== null && (
-                <div className="flex items-center gap-2 whitespace-nowrap">
-                  <Half2Icon className="shrink-0" />{" "}
-                  <span className="font-bold">Soil Moisture:</span>{" "}
-                  {data.soil_moisture.toFixed(3)}
+                <div className="flex items-center gap-2 rounded-lg bg-muted/40 border border-border/60 px-3 py-2 min-w-0">
+                  <Half2Icon className="shrink-0 text-teal-500" />
+                  <span className="truncate"><span className="font-semibold">Moisture:</span> {data.soil_moisture.toFixed(3)}</span>
                 </div>
               )}
             </div>
 
             {/* NDVI Chart */}
-            <div className="md:col-span-7 h-48 w-full">
-              <Line data={chartData} options={chartOptions} />
+            <div className="h-52 w-full min-w-0">
+              {data.ndvi_time_series && data.ndvi_time_series.length > 0 ? (
+                <Line data={chartData} options={chartOptions} />
+              ) : (
+                <div className="h-full flex items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted-foreground">
+                  No NDVI time-series points available for this boundary yet
+                </div>
+              )}
             </div>
           </div>
         ) : (

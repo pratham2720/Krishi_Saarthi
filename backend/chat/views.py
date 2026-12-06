@@ -12,10 +12,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-# Configure Gemini once at module level
+# Configure Gemini once at module level (REST transport avoids gRPC hangs in cloud workers)
 _gemini_api_key = os.environ.get('GEMINI_API_KEY')
 if _gemini_api_key:
-    genai.configure(api_key=_gemini_api_key)
+    genai.configure(api_key=_gemini_api_key, transport='rest')
 
 # Maximum messages to keep in context window
 MAX_CONTEXT_MESSAGES = 20
@@ -172,7 +172,7 @@ class ChatView(APIView):
                 'source': 'local-advisory',
             })
 
-        genai.configure(api_key=api_key)
+        genai.configure(api_key=api_key, transport='rest')
 
         # Build History for Gemini
         db_history = list(
@@ -215,39 +215,51 @@ Ask for location details if conditions differ by region.
 Redirect politely if asked about non-agriculture topics.
 Goal: Improve farm productivity, sustainability, and farmer success with actionable guidance.{context_block}"""
 
-        try:
-            model = genai.GenerativeModel(
-                model_name=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash"),
-                system_instruction=system_instruction
-            )
+        primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        # Avoid slow/quota-throttled heavy defaults if still configured in env
+        if primary_model == "gemini-3.5-flash":
+            candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"]
+        else:
+            candidate_models = list(dict.fromkeys([primary_model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]))
 
-            chat = model.start_chat(history=chat_history)
-            response = chat.send_message(question)
+        last_err = None
+        for model_name in candidate_models:
+            try:
+                model = genai.GenerativeModel(
+                    model_name=model_name,
+                    system_instruction=system_instruction
+                )
 
-            reply_text = response.text
+                chat = model.start_chat(history=chat_history)
+                response = chat.send_message(question, request_options={"timeout": 15})
 
-            # Save Messages to DB
-            ChatMessage.objects.create(session=session, role='user', text=question)
-            ChatMessage.objects.create(session=session, role='model', text=reply_text)
+                reply_text = response.text
 
-            return Response({
-                'reply': reply_text,
-                'response': reply_text,
-                'sessionId': session.session_id,
-                'conversationLength': len(db_history) + 2
-            })
+                # Save Messages to DB
+                ChatMessage.objects.create(session=session, role='user', text=question)
+                ChatMessage.objects.create(session=session, role='model', text=reply_text)
 
-        except Exception as e:
-            logger.warning("Gemini Error (%s), falling back to local advisory.", e)
-            reply_text = self._local_farm_reply(question, request.user)
-            ChatMessage.objects.create(session=session, role='user', text=question)
-            ChatMessage.objects.create(session=session, role='model', text=reply_text)
-            return Response({
-                'reply': reply_text,
-                'response': reply_text,
-                'sessionId': session.session_id,
-                'source': 'local-advisory',
-            })
+                return Response({
+                    'reply': reply_text,
+                    'response': reply_text,
+                    'sessionId': session.session_id,
+                    'conversationLength': len(db_history) + 2,
+                    'model': model_name,
+                })
+            except Exception as e:
+                last_err = e
+                logger.warning("Gemini model %s failed (%s); trying next fallback.", model_name, e)
+
+        logger.warning("All Gemini models failed (%s), falling back to local advisory.", last_err)
+        reply_text = self._local_farm_reply(question, request.user)
+        ChatMessage.objects.create(session=session, role='user', text=question)
+        ChatMessage.objects.create(session=session, role='model', text=reply_text)
+        return Response({
+            'reply': reply_text,
+            'response': reply_text,
+            'sessionId': session.session_id,
+            'source': 'local-advisory',
+        })
 
 class ChatHistoryView(APIView):
     permission_classes = [permissions.IsAuthenticated]

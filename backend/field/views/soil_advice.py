@@ -162,16 +162,19 @@ Provide your response in the following JSON format:
 Be practical and region-agnostic. Focus on actionable steps the farmer can take."""
 
         try:
-            genai.configure(api_key=api_key)
+            genai.configure(api_key=api_key, transport='rest')
+            model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+            if model_name == "gemini-3.5-flash":
+                model_name = "gemini-3.5-flash-lite"
 
             model = genai.GenerativeModel(
-                model_name=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash"),
+                model_name=model_name,
                 generation_config={
                     "response_mime_type": "application/json"
                 }
             )
             
-            response = model.generate_content(prompt)
+            response = model.generate_content(prompt, request_options={"timeout": 15})
             
             advice_data = json.loads(response.text)
             
