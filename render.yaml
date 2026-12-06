@@ -7,6 +7,7 @@ databases:
 services:
   - type: web
     name: krishisaarthi-backend
+    plan: free
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -25,11 +26,15 @@ services:
       - key: GEMINI_MODEL
         value: "gemini-3.5-flash"
       - key: FRONTEND_URL
-        sync: false
+        value: "https://krishi-saarthi-liart.vercel.app"
       - key: CORS_ORIGIN_REGEX
         value: "^https://.*\\.vercel\\.app$"
       - key: SECURE_SSL_REDIRECT
         value: "False"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: DATABASE_URL
         fromDatabase:
           name: krishisaarthi-db
