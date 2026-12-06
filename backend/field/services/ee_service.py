@@ -128,67 +128,78 @@ def _fetch_open_satellite_and_climate(field_data: FieldData, start_date: str, en
 
     # 1. MODIS Terra 250m 16-day vegetation indices (ORNL DAAC REST API)
     try:
-        dates_resp = requests.get(
-            f"{MODIS_REST_BASE}/MOD13Q1/dates",
-            params={"latitude": lat, "longitude": lon},
-            headers={"Accept": "application/json"},
-            timeout=12,
-        )
-        if dates_resp.ok:
-            all_dates = dates_resp.json().get("dates", [])
-            if all_dates:
-                recent_dates = all_dates[-8:]
-                start_modis = recent_dates[0]["modis_date"]
-                end_modis = recent_dates[-1]["modis_date"]
+        start_modis = None
+        end_modis = None
+        try:
+            dates_resp = requests.get(
+                f"{MODIS_REST_BASE}/MOD13Q1/dates",
+                params={"latitude": lat, "longitude": lon},
+                headers={"Accept": "application/json"},
+                timeout=15,
+            )
+            if dates_resp.ok:
+                all_dates = dates_resp.json().get("dates", [])
+                if all_dates:
+                    recent_dates = all_dates[-8:]
+                    start_modis = recent_dates[0]["modis_date"]
+                    end_modis = recent_dates[-1]["modis_date"]
+        except Exception as exc:
+            logger.debug("MODIS dates lookup failed (%s); computing window", exc)
 
-                bands = [
-                    "250m_16_days_NDVI",
-                    "250m_16_days_EVI",
-                    "250m_16_days_NIR_reflectance",
-                    "250m_16_days_red_reflectance",
-                    "250m_16_days_MIR_reflectance",
-                ]
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    futures = {
-                        b: pool.submit(_fetch_modis_band, lat, lon, start_modis, end_modis, b)
-                        for b in bands
-                    }
-                    band_maps = {b: fut.result() for b, fut in futures.items()}
+        if not start_modis or not end_modis:
+            end_dt = datetime.now() - timedelta(days=16)
+            start_dt = end_dt - timedelta(days=130)
+            start_modis = f"A{start_dt.year}{start_dt.timetuple().tm_yday:03d}"
+            end_modis = f"A{end_dt.year}{end_dt.timetuple().tm_yday:03d}"
 
-                ndvi_map = band_maps["250m_16_days_NDVI"]
-                evi_map = band_maps["250m_16_days_EVI"]
-                nir_map = band_maps["250m_16_days_NIR_reflectance"]
-                red_map = band_maps["250m_16_days_red_reflectance"]
-                mir_map = band_maps["250m_16_days_MIR_reflectance"]
+        bands = [
+            "250m_16_days_NDVI",
+            "250m_16_days_EVI",
+            "250m_16_days_NIR_reflectance",
+            "250m_16_days_red_reflectance",
+            "250m_16_days_MIR_reflectance",
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                b: pool.submit(_fetch_modis_band, lat, lon, start_modis, end_modis, b)
+                for b in bands
+            }
+            band_maps = {b: fut.result() for b, fut in futures.items()}
 
-                # Derive NDVI from NIR & Red reflectance if direct NDVI band dropped out
-                if not ndvi_map and nir_map and red_map:
-                    for d in sorted(set(nir_map.keys()) & set(red_map.keys())):
-                        denom = nir_map[d] + red_map[d]
-                        if denom != 0:
-                            ndvi_map[d] = max(-1.0, min(1.0, (nir_map[d] - red_map[d]) / denom))
+        ndvi_map = band_maps["250m_16_days_NDVI"]
+        evi_map = band_maps["250m_16_days_EVI"]
+        nir_map = band_maps["250m_16_days_NIR_reflectance"]
+        red_map = band_maps["250m_16_days_red_reflectance"]
+        mir_map = band_maps["250m_16_days_MIR_reflectance"]
 
-                for d in sorted(ndvi_map.keys()):
-                    ndvi_val = round(ndvi_map[d], 4)
-                    ndvi_ts.append({"date": d, "NDVI": ndvi_val})
+        # Derive NDVI from NIR & Red reflectance if direct NDVI band dropped out
+        if not ndvi_map and nir_map and red_map:
+            for d in sorted(set(nir_map.keys()) & set(red_map.keys())):
+                denom = nir_map[d] + red_map[d]
+                if denom != 0:
+                    ndvi_map[d] = max(-1.0, min(1.0, (nir_map[d] - red_map[d]) / denom))
 
-                    nir = nir_map.get(d)
-                    mir = mir_map.get(d)
-                    if nir is not None and mir is not None and (nir + mir) != 0:
-                        ndwi_val = max(-1.0, min(1.0, (nir - mir) / (nir + mir)))
-                        ndwi_ts.append({"date": d, "NDWI": round(ndwi_val, 4)})
+        for d in sorted(ndvi_map.keys()):
+            ndvi_val = round(ndvi_map[d], 4)
+            ndvi_ts.append({"date": d, "NDVI": ndvi_val})
 
-                if ndvi_ts:
-                    latest_ndvi = ndvi_ts[-1]["NDVI"]
-                if evi_map:
-                    latest_evi = round(evi_map[sorted(evi_map.keys())[-1]], 4)
-                # Compute SAVI from latest NIR & RED reflectance
-                common_dates = sorted(set(nir_map.keys()) & set(red_map.keys()))
-                if common_dates:
-                    ld = common_dates[-1]
-                    nir_v, red_v = nir_map[ld], red_map[ld]
-                    if (nir_v + red_v + 0.5) != 0:
-                        latest_savi = round(((nir_v - red_v) / (nir_v + red_v + 0.5)) * 1.5, 4)
+            nir = nir_map.get(d)
+            mir = mir_map.get(d)
+            if nir is not None and mir is not None and (nir + mir) != 0:
+                ndwi_val = max(-1.0, min(1.0, (nir - mir) / (nir + mir)))
+                ndwi_ts.append({"date": d, "NDWI": round(ndwi_val, 4)})
+
+        if ndvi_ts:
+            latest_ndvi = ndvi_ts[-1]["NDVI"]
+        if evi_map:
+            latest_evi = round(evi_map[sorted(evi_map.keys())[-1]], 4)
+        # Compute SAVI from latest NIR & RED reflectance
+        common_dates = sorted(set(nir_map.keys()) & set(red_map.keys()))
+        if common_dates:
+            ld = common_dates[-1]
+            nir_v, red_v = nir_map[ld], red_map[ld]
+            if (nir_v + red_v + 0.5) != 0:
+                latest_savi = round(((nir_v - red_v) / (nir_v + red_v + 0.5)) * 1.5, 4)
     except Exception as exc:
         logger.warning("MODIS REST API failed for field %s: %s", field_data.id, exc)
 

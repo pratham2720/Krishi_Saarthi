@@ -203,9 +203,16 @@ def _parse_dict_sequence(payload: Dict) -> List:
     }
     """
     ndvi_series = payload.get("ndvi_time_series", [])
-    
+    has_climate = any(payload.get(k) is not None for k in ("rainfall_mm", "temperature_K", "soil_moisture"))
+
     if not ndvi_series:
-        return []
+        if not has_climate:
+            return []
+        est_ndvi = payload.get("NDVI")
+        if est_ndvi is None and payload.get("EVI") is not None:
+            est_ndvi = min(0.95, float(payload["EVI"]) * 1.4)
+        base_ndvi = float(est_ndvi) if est_ndvi is not None else 0.45
+        ndvi_series = [{"NDVI": base_ndvi} for _ in range(6)]
     
     # Convert temperature from Kelvin to Celsius
     temp_k = payload.get("temperature_K", 300)
