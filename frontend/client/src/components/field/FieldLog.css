@@ -1,0 +1,88 @@
+.react-calendar {
+  width: 100%;
+  border: none !important;
+  background: transparent !important;
+  color: hsl(var(--foreground)) !important;
+  font-family: inherit;
+}
+
+.react-calendar__navigation {
+  display: flex;
+  margin-bottom: 0.75rem;
+}
+
+.react-calendar__navigation button {
+  color: hsl(var(--foreground)) !important;
+  background: transparent;
+  border-radius: 6px;
+  font-weight: 600;
+  min-width: 40px;
+}
+
+.react-calendar__navigation button:enabled:hover,
+.react-calendar__navigation button:enabled:focus {
+  background-color: hsl(var(--muted)) !important;
+}
+
+.react-calendar__month-view__weekdays {
+  color: hsl(var(--muted-foreground));
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.react-calendar__month-view__weekdays__weekday abbr {
+  text-decoration: none;
+}
+
+.react-calendar__tile {
+  height: 100px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 8px;
+  color: hsl(var(--foreground)) !important;
+  background: transparent !important;
+  border: 1px solid hsl(var(--border)) !important;
+}
+
+.react-calendar__tile--neighboringMonth {
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.5;
+}
+
+.react-calendar__tile:enabled:hover,
+.react-calendar__tile:enabled:focus {
+  background-color: hsl(var(--muted)) !important;
+}
+
+.react-calendar__tile--now {
+  background-color: hsl(var(--primary) / 0.14) !important;
+  border-color: hsl(var(--primary) / 0.5) !important;
+}
+
+.react-calendar__tile--active,
+.react-calendar__tile--active:enabled:hover,
+.react-calendar__tile--active:enabled:focus {
+  background-color: hsl(var(--primary) / 0.25) !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+.react-calendar__month-view__days__day--weekend {
+  color: hsl(0, 84%, 60%) !important;
+}
+
+@media (max-width: 640px) {
+  .react-calendar__tile {
+    height: 56px;
+    padding: 4px;
+    font-size: 0.75rem;
+  }
+
+  .react-calendar__navigation button {
+    min-width: 30px;
+    font-size: 0.85rem;
+  }
+}

@@ -1,0 +1,135 @@
+.mapview-container {
+  width: 100%;
+}
+
+.mapview-container.readonly-map {
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  color: white;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: none;
+  transition: all 0.2s ease;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-green-300 { background-color: #81c784; color: #0f172a; }
+.btn-green-400 { background-color: #66bb6a; color: #0f172a; }
+.btn-green-500 { background-color: #22c55e; }
+.btn-green-600 { background-color: #16a34a; }
+.btn-green-700 { background-color: #15803d; }
+.btn-green-800 { background-color: #dc2626; }
+.btn-blue-600 { background-color: #2563eb; }
+.btn-blue-600:hover { background-color: #1d4ed8; }
+
+.map-container {
+  height: 460px;
+  width: 100%;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.readonly-map .map-container {
+  height: 100%;
+  min-height: 260px;
+  border: none;
+  border-radius: 0;
+}
+
+.area-display {
+  margin-top: 12px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: hsl(var(--foreground));
+}
+
+.leaflet-control-geosearch form {
+  background: #ffffff;
+  color: #111827;
+}
+
+.leaflet-control-geosearch input {
+  color: #111827 !important;
+  background: #ffffff !important;
+}
+
+@media (max-width: 640px) {
+  .map-container {
+    height: 320px;
+  }
+
+  .readonly-map .map-container {
+    min-height: 220px;
+  }
+
+  .toolbar {
+    gap: 6px;
+  }
+
+  .toolbar .btn {
+    padding: 7px 10px;
+    font-size: 0.78rem;
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  .leaflet-control-geosearch.bar {
+    max-width: calc(100vw - 90px);
+  }
+}
+.coords-display {
+  margin-top: 15px;
+  padding: 10px;
+  border: 1px solid #4caf50;
+  border-radius: 8px;
+  background-color: #e8f5e9;
+  font-size: 14px;
+}
+
+.coords-display h4 {
+  margin-bottom: 5px;
+  color: #2e7d32;
+}
+
+.coords-display ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.coords-display li {
+  line-height: 1.4;
+  color: #1b5e20;
+}
+.farm-info-inputs {
+  display: flex;
+  gap: 10px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+
+.input-field {
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #4caf50;
+  outline: none;
+  min-width: 150px;
+}
