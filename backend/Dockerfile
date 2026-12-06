@@ -42,21 +42,23 @@ COPY . .
 # Create necessary directories
 RUN mkdir -p logs media ml_models staticfiles
 
-# Make entrypoint executable
-RUN chmod +x entrypoint.sh
+# Make entrypoint executable and normalize line endings (Windows CRLF -> LF)
+RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 
 # Collect static files
 RUN python manage.py collectstatic --noinput 2>/dev/null || true
 
-# Create non-root user
+# Create non-root user (UID 1000 required by Hugging Face Spaces)
 RUN useradd -m -u 1000 appuser && \
-    chown -R appuser:appuser /app
+    chown -R appuser:appuser /app && \
+    chmod -R 775 /app/logs /app/media /app/staticfiles
 USER appuser
 
-EXPOSE 8000
+ENV PORT=7860
+EXPOSE 7860
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD sh -c 'curl -f http://localhost:${PORT:-7860}/health || exit 1'
 
 ENTRYPOINT ["./entrypoint.sh"]
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-8000} --workers 1 --threads 4 --timeout 120 --access-logfile - --error-logfile - KrishiSaarthi.wsgi:application"]
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-7860} --workers 1 --threads 4 --timeout 120 --access-logfile - --error-logfile - KrishiSaarthi.wsgi:application"]
